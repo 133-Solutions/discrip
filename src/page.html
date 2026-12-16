@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>discrip</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='5' fill='none' stroke='%23c2255c' stroke-width='5'/></svg>">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17131a);--ink:light-dark(#211a24,#f3edf4);--soft:light-dark(#6b6070,#b0a4b5);
+--line:light-dark(#e4dde6,#3a323f);--top:light-dark(#f3e3ec,#2a1c28);--hot:light-dark(#b3174f,#ff7aa8);--metal:light-dark(#cfc6d3,#5a4f60);--warn:light-dark(#8a4b00,#ffbe6b)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+header,main{padding:clamp(20px,3vw,40px) max(5vw,16px)}
+header{background:var(--top)}
+header>*,main>*{max-width:1160px;margin-inline:auto}
+h1{margin:0 auto 20px;font-size:20px}
+h2{margin:0;font-size:24px;line-height:1.15}
+#drives{display:grid;gap:28px clamp(28px,5vw,64px);grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.drive{display:flex;gap:22px;align-items:center}
+.drive p{margin:4px 0 0}
+.disc{flex:none;width:clamp(104px,14vw,168px);aspect-ratio:1;border-radius:50%;
+background:radial-gradient(circle closest-side,var(--top) 14%,var(--metal) 14.5% 30%,var(--hot) 30.5% calc(30% + var(--p)*.7),var(--metal) calc(30.5% + var(--p)*.7))}
+.empty .disc{background:none;border:2px dashed var(--metal)}
+.big{font-size:40px;line-height:1.1;font-weight:650;font-variant-numeric:tabular-nums}
+.soft{color:var(--soft)}.bad{color:var(--hot)}.warn{color:var(--warn)}
+#off{background:var(--hot);color:var(--bg);padding:10px max(5vw,16px)}
+.bar{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;margin-bottom:12px}
+.bar p{margin:4px 0 0}
+input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--soft);border-radius:6px;padding:9px 12px;width:min(100%,280px);min-height:44px}
+input:focus-visible{outline:3px solid var(--hot);outline-offset:1px}
+ol{list-style:none;margin:0 auto;padding:0}
+li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 24px;padding:12px 0;border-top:1px solid var(--line)}
+li b{font-weight:600}li span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}
+li .wide{grid-column:1/-1}
+footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);font-size:14px}
+@media(max-width:520px){li{grid-template-columns:minmax(0,1fr)}li span:nth-child(even){text-align:left}.big{font-size:32px}}
+</style>
+</head>
+<body>
+<div id="off" role="status" hidden></div>
+<header><h1>discrip</h1><div id="drives"></div></header>
+<main>
+<div class="bar"><div><h2>Ripped discs</h2><p class="soft" id="totals"></p></div><input id="find" type="search" placeholder="Find a film" aria-label="Find a film"></div>
+<ol id="list"></ol>
+<footer class="soft" id="foot"></footer>
+</main>
+<script>{
+const $=id=>document.getElementById(id)
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+const gb=b=>(b/1e9).toLocaleString(undefined,{maximumFractionDigits:b<1e10?1:0})+' GB'
+const span=s=>{const m=Math.round(s/60);return m<2?'about a minute':m<90?m+' min':Math.floor(m/60)+' h '+m%60+' min'}
+const when=t=>new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
+const many=(n,one,more)=>n+' '+(n===1?one:more)
+let data=null,seen=''
+function drives(){
+  $('drives').replaceChildren(...data.drives.map(d=>{
+    const busy=d.film!=null,box=el('section','drive'+(/^(empty|no drive|nothing)/.test(d.text)?' empty':''))
+    const disc=el('div','disc');disc.style.setProperty('--p',(d.percent??0)+'%');disc.setAttribute('aria-hidden','true')
+    const t=el('div');t.append(el('h2','',d.film??d.text[0].toUpperCase()+d.text.slice(1)))
+    if(d.percent!=null){
+      t.append(el('p','big',Math.floor(d.percent)+'%'))
+      t.append(el('p','',(d.seconds_left!=null?span(d.seconds_left)+' left, ':'')+Math.round(d.fps)+' frames a second'))
+    }else if(busy)t.append(el('p','',d.text[0].toUpperCase()+d.text.slice(1)))
+    t.append(el('p','soft','Drive '+d.drive));box.append(disc,t);return box}))
+}
+function row(e){
+  const li=el('li');li.append(el('b','',e.name||e.label),el('span','soft',when(e.time)))
+  if(e.error){li.append(el('span','wide bad','Failed: '+e.error));return li}
+  li.append(el('span','soft',e.rip_seconds?'Ripped in '+span(e.rip_seconds):'Was already in the library'),
+    el('span','soft',[e.film_seconds&&span(e.film_seconds),e.bytes&&gb(e.bytes)].filter(Boolean).join(', ')))
+  if(e.damaged_spots)li.append(el('span','wide warn',many(e.damaged_spots,'damaged spot','damaged spots')+' skipped, '+e.lost_percent.toFixed(2)+'% of the film'))
+  return li
+}
+function list(){
+  const q=$('find').value.trim().toLowerCase(),all=data.history,ok=all.filter(e=>!e.error)
+  const films=new Map(ok.map(e=>[e.path,e.bytes])),size=[...films.values()].reduce((a,b)=>a+b,0)
+  $('totals').textContent=[many(films.size,'film','films'),gb(size),data.free_bytes!=null&&gb(data.free_bytes)+' free'].filter(Boolean).join(', ')
+  const hits=all.filter(e=>(e.name+' '+e.label).toLowerCase().includes(q))
+  $('list').replaceChildren(...(hits.length?hits.map(row):[el('li','soft',all.length?'No film matches.':'Nothing yet. Put a DVD in a drive and it starts by itself.')]))
+  const s=data.settings
+  $('foot').textContent=`Films go to ${s.library}. Quality ${s.crf} (lower is better), preset ${s.preset}, languages ${s.languages.join(', ')}, surround ${s.surround?'kept':'off'}, film names ${s.lookup?'looked up on Wikidata':'from the disc label'}. Change these in /etc/discrip.conf. Version ${data.version}.`
+}
+async function load(){
+  try{
+    const r=await fetch('api/state',{signal:AbortSignal.timeout(8000)});if(!r.ok)throw 0
+    data=await r.json();drives()
+    const now=JSON.stringify([data.history,data.settings,Math.round(data.free_bytes/1e8)])
+    if(now!==seen){seen=now;list()}
+    $('off').hidden=true
+  }catch{$('off').textContent="Can't reach discrip. What's below may be out of date; trying again.";$('off').hidden=false}
+  setTimeout(load,3000)
+}
+$('find').addEventListener('input',()=>data&&list())
+load()
+}</script>
+</body>
+</html>

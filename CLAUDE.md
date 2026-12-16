@@ -4,14 +4,14 @@ DVD ripper in Rust. Start with [docs/OPEN.md](docs/OPEN.md). Deployment notes fo
 
 ## Commands
 
-- `bash build.sh`: unit tests, clippy and the release binary, in Docker.
-- End to end on made-up DVDs (clean, damaged, interlaced), after a build:
-  `docker run --rm -v "$PWD:/src" -v discrip-target:/target discrip-build bash tests/e2e.sh` (Git Bash on Windows: set `MSYS_NO_PATHCONV=1` and use `$(pwd -W)`)
+- `bash build.sh`: unit tests, clippy, the release binary and the Debian package, in Docker. `bash build.sh e2e` also runs the end-to-end test.
+- `tests/e2e.sh` rips made-up DVDs: clean, damaged, interlaced; then checks the history and the status page.
+- Release: raise the version in `Cargo.toml`, update `docs/release-notes.md`, push, then run the `build` workflow by hand. It makes a draft release; a person publishes it.
 - `DISCRIP_TEST_BAD="5000-5040"` makes those sectors of the film unreadable, to test damage handling on a good disc.
 
 ## Map
 
-`watch.rs` drives and markers → `rip.rs` one disc → `dvd.rs` + `csrc/shim.c` libdvdread → `reader.rs` damage → `ps.rs` tracks and timeline → `ffmpeg.rs` encode and progress. `select.rs` picks title and tracks; `naming.rs` names.
+`watch.rs` drives and markers → `rip.rs` one disc → `dvd.rs` + `csrc/shim.c` libdvdread → `reader.rs` damage → `ps.rs` tracks and timeline → `ffmpeg.rs` encode and progress. `select.rs` picks title and tracks; `naming.rs` names. `history.rs` every disc so far; `web.rs` + `page.html` the status page; `config.rs` + `deploy/discrip.conf` the settings.
 
 ## Traps already hit
 
@@ -21,3 +21,5 @@ DVD ripper in Rust. Start with [docs/OPEN.md](docs/OPEN.md). Deployment notes fo
 - **Crop samples must end on a whole VOBU,** or the cut-off last picture decodes as junk over the black bars.
 - **Wikidata answers 429** after a handful of quick lookups; `naming.rs` waits as told. Space out manual tests.
 - **util-linux `eject` fails in the container;** `drive.rs` uses the ioctls.
+- **Some trays close themselves minutes after ejecting.** A ripped disc's marker therefore survives an empty drive, or it would be ejected again all day.
+- **Settings must not be named like common environment variables:** `LANGS`, because `LANGUAGE` is gettext's.

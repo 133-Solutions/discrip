@@ -1,4 +1,4 @@
-//! Choosing what to rip: the main feature and its English tracks.
+//! Choosing what to rip: the main feature and its tracks in the wanted languages.
 use crate::dvd::{Audio, Subtitle, Title};
 
 /// Titles within this much of the longest count as equally long.
@@ -22,19 +22,17 @@ fn looks_fake(t: &Title) -> bool {
     t.duration_ms <= 0 || t.sectors() * 2048 * 8 / (t.duration_ms as u64) < 300
 }
 
-fn english(lang: &str) -> bool { lang == "en" }
-
-/// First English track that isn't a commentary, else the first track.
-pub fn audio(t: &Title) -> Option<&Audio> {
-    t.audio.iter().find(|a| english(&a.lang) && !matches!(a.ext, 2..=4))
-        .or_else(|| t.audio.iter().find(|a| english(&a.lang)))
-        .or_else(|| t.audio.first())
+/// The first track in the most wanted language that isn't a commentary, else a
+/// commentary, else the first track.
+pub fn audio<'a>(t: &'a Title, langs: &[String]) -> Option<&'a Audio> {
+    let find = |ok: fn(&Audio) -> bool| langs.iter().find_map(|l| t.audio.iter().find(|a| a.lang == *l && ok(a)));
+    find(|a| !matches!(a.ext, 2..=4)).or_else(|| find(|_| true)).or_else(|| t.audio.first())
 }
 
-/// Every English track except commentaries.
-pub fn subtitles(t: &Title) -> Vec<&Subtitle> {
+/// Every track in the wanted languages except commentaries, best language first.
+pub fn subtitles<'a>(t: &'a Title, langs: &[String]) -> Vec<&'a Subtitle> {
     let mut v: Vec<&Subtitle> = Vec::new();
-    for s in t.subs.iter().filter(|s| english(&s.lang) && s.ext < 13) {
+    for s in langs.iter().flat_map(|l| t.subs.iter().filter(move |s| s.lang == *l && s.ext < 13)) {
         if !v.iter().any(|x| x.id == s.id) {
             v.push(s);
         }
@@ -92,22 +90,28 @@ mod tests {
         Audio { id, format: AudioFormat::Ac3, channels: 6, lang: lang.into(), ext }
     }
 
+    fn langs(s: &str) -> Vec<String> { s.split(' ').map(String::from).collect() }
+
     #[test]
-    fn english_audio_without_commentary() {
+    fn audio_without_commentary() {
         let mut t = title(1, 100, 5);
         t.audio = vec![a(0x80, "fr", 1), a(0x81, "en", 3), a(0x82, "en", 1)];
-        assert_eq!(audio(&t).unwrap().id, 0x82);
+        assert_eq!(audio(&t, &langs("en")).unwrap().id, 0x82);
+        assert_eq!(audio(&t, &langs("fr en")).unwrap().id, 0x80);
+        assert_eq!(audio(&t, &langs("de en")).unwrap().id, 0x82);
         t.audio = vec![a(0x80, "fr", 1), a(0x81, "es", 1)];
-        assert_eq!(audio(&t).unwrap().id, 0x80);
+        assert_eq!(audio(&t, &langs("en")).unwrap().id, 0x80);
         t.audio.clear();
-        assert!(audio(&t).is_none());
+        assert!(audio(&t, &langs("en")).is_none());
     }
 
     #[test]
-    fn english_subtitles_without_commentary_or_repeats() {
+    fn subtitles_without_commentary_or_repeats() {
         let mut t = title(1, 100, 5);
         let s = |id, lang: &str, ext| Subtitle { id, lang: lang.into(), ext };
         t.subs = vec![s(0x20, "en", 1), s(0x21, "fr", 1), s(0x22, "en", 5), s(0x20, "en", 1), s(0x23, "en", 13)];
-        assert_eq!(subtitles(&t).iter().map(|s| s.id).collect::<Vec<_>>(), [0x20, 0x22]);
+        let ids = |l| subtitles(&t, &langs(l)).iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids("en"), [0x20, 0x22]);
+        assert_eq!(ids("fr en"), [0x21, 0x20, 0x22]);
     }
 }

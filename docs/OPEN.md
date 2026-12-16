@@ -2,14 +2,19 @@
 
 ## Next
 
-Test damage handling on a badly scratched disc. So far it has only met simulated bad sectors (`DISCRIP_TEST_BAD`).
+Test damage handling on a badly scratched disc; so far it has only met simulated bad sectors (`DISCRIP_TEST_BAD`). When that passes, publish the draft 1.0.0 release and drop the README's note about it.
 
 ## Open
 
-- Language is fixed to English; make it a setting.
 - TV discs and discs with several films: only the longest title is ripped.
 
 ## Done / Decided
+
+- **2026-12-15: 1.0.0 prepared, as a draft release:** Debian package, settings file, history and status page.
+  - **The status page is read-only and local by default.** It has no login, so it mustn't be able to change anything.
+  - **History is a JSON-lines file, not a database:** a few hundred short lines, and readable without discrip.
+  - **No H.265 setting:** DVD films are already small, and H.264 plays on everything.
+  - **The package doesn't start the service on install:** it would rip whatever is in the drive before the folders are set.
 
 - **2026-12-15: published, under GPL-3.0-or-later,** because it links libdvdread (GPL-2.0-or-later).
 - **2026-12-15: first real disc.** An encrypted retail DVD ripped without errors, about 100 fps on 12 cores.

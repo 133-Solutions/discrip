@@ -128,7 +128,7 @@ pub fn choose(films: &[Film], title: &str, disc_minutes: f64) -> Option<String> 
 
 fn get(params: &[(&str, &str)]) -> Result<Value, String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20))
-        .user_agent("discrip/0.1 (DVD title lookup)").build();
+        .user_agent(concat!("discrip/", env!("CARGO_PKG_VERSION"), " (DVD title lookup)")).build();
     let mut tries = 0;
     loop {
         tries += 1;

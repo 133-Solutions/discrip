@@ -3,7 +3,8 @@ use crate::config::Config;
 use crate::drive::DiscId;
 use crate::dvd::{Dvd, Subtitle, Title};
 use crate::ffmpeg::{self, hms, Encode};
-use crate::log::Log;
+use crate::history::{self, Entry};
+use crate::log::{Log, Status};
 use crate::ps::{self, Remuxer};
 use crate::reader::{Event, ReadError, RobustReader, SectorSource, SECTOR};
 use crate::{naming, select};
@@ -43,6 +44,31 @@ pub fn name_for(cfg: &Config, log: &Log, disc: &DiscId, minutes: f64) -> String 
 }
 
 pub fn rip(cfg: &Config, log: &Log, path: &str, disc: &DiscId) -> Result<Outcome, String> {
+    let start = Instant::now();
+    let mut e = Entry {
+        name: naming::clean_label(&disc.label).unwrap_or_else(|| disc.label.clone()),
+        label: disc.label.clone(), disc: disc.id.clone(), drive: path.into(), ..Default::default()
+    };
+    let result = rip_disc(cfg, log, path, disc, &mut e);
+    // A film that was there already is noted too, so its disc is known next time.
+    let there = matches!(result, Ok(Outcome::AlreadyHave)) && !e.path.is_empty();
+    if there || matches!(result, Ok(Outcome::Done) | Err(_)) {
+        e.time = history::now();
+        e.rip_seconds = if there { 0 } else { start.elapsed().as_secs() };
+        e.error = result.as_ref().err().cloned().unwrap_or_default();
+        if let Err(x) = history::add(&history::file(cfg), &e) {
+            log.line(&format!("can't write the history: {x}"));
+        }
+    }
+    result
+}
+
+/// Fills in `e` as it finds things out, so a failure is recorded with what was known.
+fn rip_disc(cfg: &Config, log: &Log, path: &str, disc: &DiscId, e: &mut Entry) -> Result<Outcome, String> {
+    if let Some(had) = history::ripped(&history::file(cfg), &disc.id) {
+        log.line(&format!("this disc is already ripped, as {}", had.path));
+        return Ok(Outcome::AlreadyHave);
+    }
     let dvd = match Dvd::open(path) {
         Ok(d) => d,
         Err(e) => {
@@ -53,10 +79,14 @@ pub fn rip(cfg: &Config, log: &Log, path: &str, disc: &DiscId) -> Result<Outcome
     let titles = dvd.titles();
     let title = select::main_feature(&titles).ok_or("no playable title on the disc")?;
     let name = name_for(cfg, log, disc, title.duration_ms as f64 / 60_000.0);
+    e.name = name.clone();
+    e.film_seconds = title.duration_ms as u64 / 1000;
     let out_dir = cfg.lib.join(&name);
     let out = out_dir.join(format!("{name}.mkv"));
     if let Some(have) = in_library(&cfg.lib, &name) {
         log.line(&format!("'{name}' is already in the library, as {}", have.display()));
+        e.path = have.to_string_lossy().into();
+        e.bytes = fs::metadata(&have).map(|m| m.len()).unwrap_or(0);
         return Ok(Outcome::AlreadyHave);
     }
     log.line(&format!(
@@ -64,24 +94,26 @@ pub fn rip(cfg: &Config, log: &Log, path: &str, disc: &DiscId) -> Result<Outcome
         disc.label, title.number, titles.len(), hms(title.duration_ms as u64 / 1000), title.chapters
     ));
 
+    log.show(Status { text: "looking at the picture".into(), film: Some(name.clone()), ..Default::default() });
     let slot = Path::new(path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     let work = cfg.work.join(format!("{name}.{slot}"));
     let kept_log = cfg.work.join(format!("{name}.log"));
     let _ = fs::remove_dir_all(&work);
-    fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let result = encode(cfg, log, &dvd, title, &name, &work);
+    fs::create_dir_all(&work).map_err(|x| format!("{}: {x}", work.display()))?;
+    let result = encode(cfg, log, &dvd, title, e, &work);
     let result = result.and_then(|made| {
         fs::create_dir_all(&out_dir).and_then(|_| fs::rename(&made, &out))
-            .map_err(|e| format!("moving into the library: {e}"))
+            .map_err(|x| format!("moving into the library: {x}"))
     });
     match &result {
         Ok(()) => { let _ = fs::remove_file(&kept_log); }
         Err(_) => { let _ = fs::rename(work.join("ffmpeg.log"), &kept_log); }
     }
     let _ = fs::remove_dir_all(&work);
-    result.map_err(|e| format!("'{name}': {e} (FFmpeg's log: {})", kept_log.display()))?;
-    let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
-    log.line(&format!("finished '{name}' ({:.1} GB)", size as f64 / 1e9));
+    result.map_err(|x| format!("{x} (FFmpeg's log: {})", kept_log.display()))?;
+    e.path = out.to_string_lossy().into();
+    e.bytes = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+    log.line(&format!("finished '{name}' ({:.1} GB)", e.bytes as f64 / 1e9));
     Ok(Outcome::Done)
 }
 
@@ -126,9 +158,9 @@ fn samples(src: &mut dyn SectorSource, title: &Title) -> Vec<Vec<u8>> {
     }).collect()
 }
 
-fn encode(cfg: &Config, log: &Log, dvd: &Dvd, title: &Title, name: &str, work: &Path) -> Result<PathBuf, String> {
-    let audio = select::audio(title);
-    let subs = select::subtitles(title);
+fn encode(cfg: &Config, log: &Log, dvd: &Dvd, title: &Title, entry: &mut Entry, work: &Path) -> Result<PathBuf, String> {
+    let audio = select::audio(title, &cfg.langs);
+    let subs = select::subtitles(title, &cfg.langs);
     let mut vobs = dvd.vobs(title.vts)?;
 
     let shots = samples(&mut vobs, title);
@@ -137,7 +169,7 @@ fn encode(cfg: &Config, log: &Log, dvd: &Dvd, title: &Title, name: &str, work: &
     let film = title.height == 480 && ffmpeg::is_film(&shots.iter().map(|s| ffmpeg::sample_frames(s)).collect::<Vec<_>>());
     drop(shots);
     log.line(&format!(
-        "{}, crop {}, audio {}, {} English subtitle track(s)",
+        "{}, crop {}, audio {}, {} subtitle track(s)",
         if film { "film (23.976 fps)" } else { "video, deinterlacing where needed" },
         crop.map(|c| format!("{}x{}", c.w, c.h)).unwrap_or_else(|| "none".into()),
         audio.map(|a| format!("{} {:?} {} ch", if a.lang.is_empty() { "??" } else { &a.lang }, a.format, a.channels)).unwrap_or_else(|| "none".into()),
@@ -147,7 +179,7 @@ fn encode(cfg: &Config, log: &Log, dvd: &Dvd, title: &Title, name: &str, work: &
     let main = work.join("main.mkv");
     let args = ffmpeg::encode_args(&Encode {
         crop, film, pal: title.height == 576, audio,
-        crf: &cfg.crf, preset: &cfg.preset, output: &main.to_string_lossy(),
+        surround: cfg.surround, crf: cfg.crf, preset: &cfg.preset, output: &main.to_string_lossy(),
     });
     let errlog = fs::File::create(work.join("ffmpeg.log")).map_err(|e| e.to_string())?;
     let mut ff = Running(Command::new("ffmpeg").args(args)
@@ -159,17 +191,18 @@ fn encode(cfg: &Config, log: &Log, dvd: &Dvd, title: &Title, name: &str, work: &
 
     let total = title.duration_ms as f64 / 1000.0;
     let watcher = {
-        let log = log.clone();
-        std::thread::spawn(move || watch(&log, stdout, total))
+        let (log, name) = (log.clone(), entry.name.clone());
+        std::thread::spawn(move || watch(&log, &name, stdout, total))
     };
 
     let mut mux = Remuxer::new(audio.map(|a| a.id), &subs.iter().map(|s| s.id).collect::<Vec<_>>());
     let max_lost = title.sectors() * cfg.max_lost_percent / 100;
+    let percent = |lost: u64| lost as f64 * 100.0 / title.sectors() as f64;
     let mut reader = RobustReader::new(vobs, cfg.retries, max_lost);
     for cell in &title.cells {
         mux.begin_cell(cell);
         let mut sector = [0u8; SECTOR];
-        reader.read_range(cell.first, cell.last, &mut |e| {
+        let read = reader.read_range(cell.first, cell.last, &mut |e| {
             match e {
                 Event::Data(_, data) => {
                     for s in data.as_chunks::<SECTOR>().0 {
@@ -187,7 +220,9 @@ fn encode(cfg: &Config, log: &Log, dvd: &Dvd, title: &Title, name: &str, work: &
                 mux.out.clear();
             }
             Ok(())
-        }).map_err(|e| match e {
+        });
+        (entry.damaged_spots, entry.lost_percent) = (mux.damage.len(), percent(reader.lost));
+        read.map_err(|e| match e {
             ReadError::TooDamaged(n) => format!("too damaged: more than {}% unreadable ({n} sectors)", cfg.max_lost_percent),
             ReadError::Sink(e) => format!("FFmpeg stopped early: {e}"),
         })?;
@@ -202,10 +237,10 @@ fn encode(cfg: &Config, log: &Log, dvd: &Dvd, title: &Title, name: &str, work: &
     if !mux.damage.is_empty() {
         log.line(&format!(
             "{} damaged spot(s), {:.2}% of the film ({:.1} MB) skipped",
-            mux.damage.len(), reader.lost as f64 * 100.0 / title.sectors() as f64, reader.lost as f64 * 2048.0 / 1e6
+            mux.damage.len(), percent(reader.lost), reader.lost as f64 * 2048.0 / 1e6
         ));
     }
-    let made = finish(work, &main, name, title, &subs, &mux, audio.map(|a| a.lang.as_str()), errlog)?;
+    let made = finish(work, &main, &entry.name, title, &subs, &mux, audio.map(|a| a.lang.as_str()), errlog)?;
     let got = duration(&made)?;
     if got < total * 0.95 {
         return Err(format!("the result is {} long, the film {}", hms(got as u64), hms(total as u64)));
@@ -214,7 +249,7 @@ fn encode(cfg: &Config, log: &Log, dvd: &Dvd, title: &Title, name: &str, work: &
 }
 
 /// Follows FFmpeg's progress into the status file, and every 5% into the log.
-fn watch(log: &Log, stdout: impl std::io::Read, total: f64) {
+fn watch(log: &Log, film: &str, stdout: impl std::io::Read, total: f64) {
     let start = Instant::now();
     let mut parser = ffmpeg::ProgressParser::default();
     let (mut shown, mut written) = (0u32, Instant::now() - Duration::from_secs(60));
@@ -224,7 +259,10 @@ fn watch(log: &Log, stdout: impl std::io::Read, total: f64) {
         let (pct, left) = ffmpeg::estimate(pos, total, start.elapsed().as_secs_f64());
         let text = format!("{pct:.1}% at {:.0} fps, {} left", p.fps, left.map(hms).unwrap_or_else(|| "?".into()));
         if written.elapsed() >= Duration::from_secs(2) {
-            log.status(&text);
+            log.show(Status {
+                text: "ripping".into(), film: Some(film.into()), percent: Some(pct), fps: Some(p.fps), seconds_left: left,
+                ..Default::default()
+            });
             written = Instant::now();
         }
         if pct as u32 / 5 > shown / 5 && !p.done {

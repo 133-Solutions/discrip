@@ -1,14 +1,15 @@
 [package]
 name = "discrip"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
-description = "Watches DVD drives and rips each movie's main feature to MKV with FFmpeg, surviving scratched discs"
+description = "Rips DVDs to MKV by itself, surviving scratched discs"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/133-Solutions/discrip"
 publish = false
 
 [dependencies]
 libc = "0.2"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "2"
 
@@ -17,3 +18,24 @@ cc = "1"
 
 [profile.release]
 strip = true
+
+[package.metadata.deb]
+maintainer = "133 Solutions <133-Solutions@users.noreply.github.com>"
+section = "video"
+priority = "optional"
+depends = "$auto, ffmpeg (>= 7:5.1)"
+suggests = "libdvdcss2, libdvd-pkg"
+extended-description = """
+Put a DVD in and its main film is ripped to "Title (Year)/Title (Year).mkv",
+ready for Jellyfin, Plex or Kodi, and the disc comes out. Spots that can't be
+read are skipped instead of ending the rip. Has a status page with progress
+and the history of every disc."""
+assets = [
+    ["target/release/discrip", "usr/bin/", "755"],
+    ["deploy/discrip.conf", "etc/", "644"],
+    ["README.md", "usr/share/doc/discrip/", "644"],
+]
+conf-files = ["/etc/discrip.conf"]
+maintainer-scripts = "deploy"
+# Not started on install: the folders need setting first. An upgrade restarts it.
+systemd-units = { unit-scripts = "deploy", enable = false, start = false, restart-after-upgrade = true }

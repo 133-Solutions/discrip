@@ -6,7 +6,7 @@
 set -euo pipefail
 BIN=${1:-/target/release/discrip}
 T=$(mktemp -d); cd "$T"
-export LIB=$T/lib WORK=$T/work STATE=$T/state LOG=$T/log LOOKUP=0 PRESET=veryfast VIDEO_FORMAT=NTSC
+export LIB=$T/lib WORK=$T/work STATE=$T/state LOG=$T/log LOOKUP=0 PRESET=veryfast VIDEO_FORMAT=NTSC DISCRIP_CONF=/dev/null
 fail() { echo "E2E FAILED: $*"; cat "$LOG" 2>/dev/null; cat "$WORK"/*.log 2>/dev/null | tail -30; exit 1; }
 
 for v in 1 2; do
@@ -98,4 +98,18 @@ $BIN rip i.iso || fail interlaced
 F="$LIB/Home Video Tape/Home Video Tape.mkv"; check "$F" interlaced
 [ "$(q -select_streams a -show_entries stream=codec_name,channels -of csv=p=0)" = "aac,2" ] || fail "interlaced: audio"
 ffmpeg -hide_banner -i "$F" -map 0:v -vf idet -f null - 2>&1 | grep "Multi frame"
+
+# History: 3 rips and 1 failure. A disc whose film is still there isn't ripped again.
+h() { $BIN history | grep -c "$1" || true; }
+$BIN history
+[ "$(h 'GB in')" = 3 ] && [ "$(h FAILED)" = 1 ] && [ "$(h '2 damaged')" = 1 ] || fail history
+$BIN rip i.iso && grep -q "already ripped, as" "$LOG" || fail "ripped a known disc again"
+
+# The status page.
+DRIVES=/dev/none WEB=127.0.0.1:8765 $BIN & PID=$!
+sleep 2
+curl -fsS http://127.0.0.1:8765/ | grep -q "<title>discrip" || fail "page"
+curl -fsS http://127.0.0.1:8765/api/state | python3 -c 'import json,sys; s=json.load(sys.stdin); assert len(s["history"])==4 and s["drives"][0]["text"]=="no drive here" and s["free_bytes"], s' || fail "state"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/)" = 405 ] || fail "POST"
+kill $PID
 echo; cat "$LOG"; echo "E2E OK"; rm -rf "$T"

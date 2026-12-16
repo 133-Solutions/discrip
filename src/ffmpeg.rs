@@ -86,7 +86,8 @@ pub struct Encode<'a> {
     pub film: bool,
     pub pal: bool,
     pub audio: Option<&'a Audio>,
-    pub crf: &'a str,
+    pub surround: bool,
+    pub crf: u32,
     pub preset: &'a str,
     pub output: &'a str,
 }
@@ -110,12 +111,12 @@ pub fn encode_args(e: &Encode) -> Vec<String> {
         vf.push(format!("crop={}:{}:{}:{}", c.w, c.h, c.x, c.y));
     }
     add(&["-vf", &vf.join(","), "-fps_mode", "vfr"]);
-    add(&["-c:v", "libx264", "-preset", e.preset, "-crf", e.crf, "-profile:v", "high", "-level", "3.1", "-pix_fmt", "yuv420p"]);
+    add(&["-c:v", "libx264", "-preset", e.preset, "-crf", &e.crf.to_string(), "-profile:v", "high", "-level", "3.1", "-pix_fmt", "yuv420p"]);
     let colour = if e.pal { "bt470bg" } else { "smpte170m" };
     add(&["-color_primaries", colour, "-color_trc", "smpte170m", "-colorspace", colour, "-color_range", "tv"]);
     if let Some(t) = e.audio {
         add(&["-map", "0:a:0", "-c:a:0", "aac", "-b:a:0", "160k", "-ac:a:0", "2", "-filter:a:0", "aresample=async=1000"]);
-        if t.channels > 2 {
+        if e.surround && t.channels > 2 {
             let codec = if t.format == AudioFormat::Lpcm { "ac3" } else { "copy" };
             add(&["-map", "0:a:0", "-c:a:1", codec]);
         }
@@ -217,7 +218,9 @@ mod tests {
     #[test]
     fn surround_is_kept_beside_stereo() {
         let a = Audio { id: 0x80, format: AudioFormat::Ac3, channels: 6, lang: "en".into(), ext: 1 };
-        let mk = |audio: Option<Audio>| encode_args(&Encode { crop: None, film: true, pal: false, audio: audio.as_ref(), crf: "18", preset: "slow", output: "o" }).join(" ");
+        let with = |audio: Option<Audio>, surround| encode_args(&Encode { crop: None, film: true, pal: false, audio: audio.as_ref(), surround, crf: 18, preset: "slow", output: "o" }).join(" ");
+        let mk = |audio| with(audio, true);
+        assert!(!with(Some(a.clone()), false).contains("a:1"));
         assert!(mk(Some(a.clone())).contains("-c:a:1 copy"));
         assert!(!mk(Some(Audio { channels: 2, ..a.clone() })).contains("a:1"));
         assert!(mk(Some(Audio { format: AudioFormat::Lpcm, ..a })).contains("-c:a:1 ac3"));

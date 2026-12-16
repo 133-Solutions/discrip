@@ -1,0 +1,45 @@
+# Tests and builds every push. Run by hand ("Run workflow") it also makes a
+# draft release from Cargo.toml's version; publishing that draft is a person's job.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh build.sh e2e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: discrip-deb
+          path: dist/*.deb
+          if-no-files-found: error
+  draft-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: discrip-deb
+          path: dist
+      - run: |
+          tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null)" = false ]; then
+            echo "$tag is already published; raise the version in Cargo.toml"; exit 1
+          fi
+          gh release delete "$tag" --yes 2>/dev/null || true
+          (cd dist && sha256sum *.deb > SHA256SUMS)
+          gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "discrip ${tag#v}" --notes-file docs/release-notes.md

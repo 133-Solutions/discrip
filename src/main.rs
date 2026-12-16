@@ -2,6 +2,7 @@ mod config;
 mod drive;
 mod dvd;
 mod ffmpeg;
+mod history;
 mod log;
 mod naming;
 mod ps;
@@ -9,6 +10,7 @@ mod reader;
 mod rip;
 mod select;
 mod watch;
+mod web;
 
 use config::Config;
 use log::Log;
@@ -18,22 +20,41 @@ use std::process::exit;
 const USAGE: &str = "discrip: rips DVDs' main features to MKV
   discrip            watch the drives and rip what is put in
   discrip status     what each drive is doing
+  discrip history    everything ripped so far
   discrip info PATH  show a disc's (or .iso's) titles and what would be ripped
   discrip name LABEL MINUTES   test how a disc would be named
   discrip rip PATH   rip one disc (or .iso) now, without ejecting it
-Settings are environment variables; see README.md.";
+  discrip --version
+Settings are in /etc/discrip.conf.";
 
 fn main() {
-    let cfg = Config::from_env();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--version"] {
+        return println!("discrip {}", env!("CARGO_PKG_VERSION"));
+    }
+    let cfg = Config::load().unwrap_or_else(|e| {
+        eprintln!("settings: {e}");
+        exit(2);
+    });
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => watch::run(cfg),
         ["status"] => {
-            for d in &cfg.drives {
-                match std::fs::read_to_string(watch::status_file(&cfg, d)) {
-                    Ok(s) => print!("{s}"),
-                    Err(_) => println!("{d}: nothing yet"),
-                }
+            for s in watch::statuses(&cfg) {
+                print!("{}: {}", s.drive, s.text);
+                if let Some(f) = s.film { print!(" '{f}'"); }
+                if let Some(p) = s.percent { print!(", {p:.1}%"); }
+                if let Some(l) = s.seconds_left { print!(", {} left", ffmpeg::hms(l)); }
+                println!("{}", if s.time > 0 { format!(" ({})", log::local(s.time)) } else { String::new() });
+            }
+        }
+        ["history"] => {
+            for e in history::all(&history::file(&cfg)) {
+                let how = match () {
+                    _ if !e.error.is_empty() => format!("FAILED: {}", e.error),
+                    _ if e.rip_seconds == 0 => "was already in the library".into(),
+                    _ => format!("{:.1} GB in {}, {} damaged spot(s)", e.bytes as f64 / 1e9, ffmpeg::hms(e.rip_seconds), e.damaged_spots),
+                };
+                println!("{}  {}  {how}", log::local(e.time), e.name);
             }
         }
         ["info", path] => info(&cfg, path),
@@ -92,7 +113,7 @@ fn info(cfg: &Config, path: &str) {
     }
     let Some(t) = select::main_feature(&titles) else { return };
     println!("main feature: title {}", t.number);
-    println!("  audio: {:?}\n  subtitles: {:?}", select::audio(t), select::subtitles(t));
+    println!("  audio: {:?}\n  subtitles: {:?}", select::audio(t, &cfg.langs), select::subtitles(t, &cfg.langs));
     if let Some(d) = disc {
         let log = Log::new("/dev/null".into(), "/dev/null".into(), "info");
         println!("  name: {}", rip::name_for(cfg, &log, &d, t.duration_ms as f64 / 60_000.0));

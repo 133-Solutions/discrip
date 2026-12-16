@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && [ -z "$2" ]; then
+    echo "discrip: set your folders in /etc/discrip.conf, then run: systemctl enable --now discrip"
+fi
+#DEBHELPER#
