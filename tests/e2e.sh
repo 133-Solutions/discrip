@@ -108,7 +108,7 @@ $BIN rip i.iso && grep -q "already ripped, as" "$LOG" || fail "ripped a known di
 # The status page.
 DRIVES=/dev/none WEB=127.0.0.1:8765 $BIN & PID=$!
 sleep 2
-curl -fsS http://127.0.0.1:8765/ | grep -q "<title>discrip" || fail "page"
+curl -fsS http://127.0.0.1:8765/ | grep "<title>discrip" >/dev/null || fail "page" # not -q: it quits early and curl calls that an error
 curl -fsS http://127.0.0.1:8765/api/state | python3 -c 'import json,sys; s=json.load(sys.stdin); assert len(s["history"])==4 and s["drives"][0]["text"]=="no drive here" and s["free_bytes"], s' || fail "state"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/)" = 405 ] || fail "POST"
 kill $PID
