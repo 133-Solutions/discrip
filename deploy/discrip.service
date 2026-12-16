@@ -1,0 +1,13 @@
+[Unit]
+Description=discrip: rip video DVDs into the Jellyfin library
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/discrip
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

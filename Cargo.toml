@@ -1,0 +1,19 @@
+[package]
+name = "discrip"
+version = "0.1.0"
+edition = "2021"
+description = "Watches DVD drives and rips each movie's main feature to MKV with FFmpeg, surviving scratched discs"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/133-Solutions/discrip"
+publish = false
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+ureq = "2"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+strip = true
